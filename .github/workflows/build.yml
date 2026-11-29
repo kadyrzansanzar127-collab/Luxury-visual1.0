@@ -1,0 +1,76 @@
+cd /home/claude/luxury-visual/src/main/resources/assets/luxuryvisual && rm -f font/ui.otf font/ui.json && mkdir -p textures/font && python3 - <<'EOF'
+import json
+from PIL import Image, ImageDraw, ImageFont
+
+C=64            # размер ячейки в пикселях
+SIZE=57         # размер шрифта в пикселях (высота заглавных ~41px)
+B=45            # базовая линия внутри ячейки
+PAD=3           # отступ слева
+COLS=16
+H=10            # высота ячейки в GUI-пикселях
+ASCENT=7
+
+chars=[chr(c) for c in range(33,127)]
+chars+=[chr(0x0401)]+[chr(c) for c in range(0x0410,0x0430)]+[chr(c) for c in range(0x0430,0x0450)]+[chr(0x0451)]
+chars+=list("°№«»–—…•×")
+rows=(len(chars)+COLS-1)//COLS
+font=ImageFont.truetype("/usr/share/fonts/opentype/inter/Inter-Medium.otf",SIZE)
+
+atlas=Image.new("RGBA",(COLS*C,rows*C),(255,255,255,0))
+maxw=0
+grid=[]
+for r in range(rows):
+    row=""
+    for c in range(COLS):
+        i=r*COLS+c
+        if i<len(chars):
+            ch=chars[i]
+            m=Image.new("L",(C,C),0)
+            ImageDraw.Draw(m).text((PAD,B),ch,font=font,fill=255,anchor="ls")
+            bb=m.getbbox()
+            if bb: maxw=max(maxw,bb[2])
+            cell=Image.new("RGBA",(C,C),(255,255,255,0))
+            cell.putalpha(m)
+            atlas.paste(cell,(c*C,r*C))
+            row+=ch
+        else:
+            row+="\u0000"
+    grid.append(row)
+print("rows",rows,"макс. ширина глифа",maxw,"из",C)
+atlas.save("textures/font/ui.png",optimize=True)
+
+prov={"providers":[
+  {"type":"bitmap","file":"luxuryvisual:font/ui.png","height":H,"ascent":ASCENT,"chars":grid},
+  {"type":"space","advances":{" ":3.0}}
+]}
+json.dump(prov,open("font/ui.json","w"),indent=1)
+
+# --- проверка-превью: имитация того, как игра соберёт текст (advance = round(w*s)+1) ---
+s=H/C
+def glyph_adv(ch):
+    i=chars.index(ch); r,c=divmod(i,COLS)
+    cell=atlas.crop((c*C,r*C,(c+1)*C,(r+1)*C))
+    a=cell.getchannel("A"); bb=a.getbbox()
+    w=(bb[2] if bb else 0)
+    return cell,int(0.5+w*s)+1
+def render(text,scale=6):
+    W=int(sum((3 if ch==' ' else glyph_adv(ch)[1]) for ch in text))+4
+    img=Image.new("RGBA",(W,14),(14,12,20,255))
+    x=0
+    for ch in text:
+        if ch==' ': x+=3; continue
+        cell,adv=glyph_adv(ch)
+        small=cell.resize((int(C*s),int(C*s)),Image.BILINEAR)
+        tint=Image.new("RGBA",small.size,(255,255,255,255)); tint.putalpha(small.getchannel("A"))
+        img.alpha_composite(tint,(x,7-ASCENT))
+        x+=adv
+    return img.resize((img.width*scale,img.height*scale),Image.NEAREST)
+lines=["Luxury Visual","Target ESP  Swing Animation","Подсвечивает цель кольцом","Меняет анимацию удара мечом","Hook: не подключён  120 FPS 87 ms"]
+imgs=[render(t) for t in lines]
+W=max(i.width for i in imgs); Hh=sum(i.height for i in imgs)
+sheet=Image.new("RGBA",(W,Hh),(14,12,20,255)); y=0
+for i in imgs: sheet.paste(i,(0,y)); y+=i.height
+sheet.convert("RGB").save("/home/claude/font_preview.png")
+print(sheet.size)
+EOF
+ls -la textures/font font
